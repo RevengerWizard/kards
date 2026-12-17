@@ -1,0 +1,142 @@
+// micro.Gif.update(screen, delay) takes the delay in centiseconds, so every
+// delay is a whole multiple of 10 ms. Browsers also treat delays below 20 ms
+// as 100 ms, which makes a 60 fps recording play back several times too
+// slowly. update(dt) receives seconds; durations are tracked in milliseconds
+// and converted to centiseconds only when a frame is written.
+const GIF_CS_MS = 10
+const GIF_MIN_DELAY_MS = 20
+const GIF_MIN_DELAY_MS_CS = 2
+
+export class GifRecorder
+{
+    new()
+    {
+        self.writer = nil
+        self.recording = false
+        self.saveName = ''
+        self.maxDurationMs = 0
+        self.recordedDurationMs = 0
+        self.frameTimerMs = 0
+    }
+
+    // Time between captured frames, derived from the current game fps.
+    function captureIntervalMs()
+    {
+        var fps = micro.timer.getFps()
+        if fps == nil or fps <= 0
+        {
+            return GIF_MIN_DELAY_MS
+        }
+
+        var interval = 1000 / fps
+        if interval < GIF_MIN_DELAY_MS
+        {
+            interval = GIF_MIN_DELAY_MS
+        }
+        return interval
+    }
+
+    function start(saveName, maxDurationMs)
+    {
+        assert(not self.recording, 'A GIF recording is already active')
+        assert(saveName != '', 'A GIF save name is required')
+        assert(maxDurationMs > 0, 'The maximum GIF duration must be positive')
+
+        var screen = micro.gfx.screen
+        if screen == nil
+        {
+            error('The graphics screen is not available')
+        }
+
+        self.saveName = saveName
+        self.maxDurationMs = maxDurationMs
+        self.recordedDurationMs = 0
+        self.frameTimerMs = 0
+        self.writer = micro.Gif.new(saveName, screen.getWidth(), screen.getHeight())
+        self.recording = true
+
+        print('recording started!')
+
+        // The first frame is shown until the second one is captured.
+        var firstDelay = GIF_MIN_DELAY_MS
+        var firstCs = GIF_MIN_DELAY_MS_CS
+        var interval = self.captureIntervalMs()
+        while firstDelay < interval
+        {
+            firstDelay += GIF_CS_MS
+            firstCs += 1
+        }
+        while firstDelay > self.maxDurationMs and firstCs > 1
+        {
+            firstDelay -= GIF_CS_MS
+            firstCs -= 1
+        }
+        self.writer.update(screen, firstCs)
+        self.recordedDurationMs = firstDelay
+
+        if self.recordedDurationMs >= self.maxDurationMs
+        {
+            self.stop()
+        }
+    }
+
+    function update(dt)
+    {
+        if self.recording == false
+        {
+            return false
+        }
+
+        self.frameTimerMs += dt * 1000
+        if self.frameTimerMs < self.captureIntervalMs()
+        {
+            return true
+        }
+
+        // Use the real elapsed time as the frame delay (whole centiseconds),
+        // so playback speed matches real time even if the game itself lags.
+        // The sub-centisecond remainder stays in the timer: no drift.
+        var remaining = self.maxDurationMs - self.recordedDurationMs
+        var delay = 0
+        var delayCs = 0
+        while self.frameTimerMs >= GIF_CS_MS and delay + GIF_CS_MS <= remaining
+        {
+            self.frameTimerMs -= GIF_CS_MS
+            delay += GIF_CS_MS
+            delayCs += 1
+        }
+
+        if delayCs == 0
+        {
+            // Less than one centisecond of duration left.
+            self.stop()
+            return false
+        }
+
+        self.writer.update(micro.gfx.screen, delayCs)
+        self.recordedDurationMs += delay
+
+        if self.recordedDurationMs >= self.maxDurationMs
+        {
+            self.stop()
+            return false
+        }
+        return true
+    }
+
+    function stop()
+    {
+        if self.recording == false
+        {
+            return false
+        }
+
+        self.writer.close()
+        self.writer = nil
+        self.recording = false
+
+        print('recording stopped!')
+
+        return true
+    }
+}

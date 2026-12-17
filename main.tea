@@ -1,0 +1,1446 @@
+from "src/card" import Card
+import random
+
+const SCREEN_WIDTH = 200
+const SCREEN_HEIGHT = 200
+const CURSOR_SIZE = 16
+const HOURGLASS_FRAME_COUNT = 5
+const HOURGLASS_FRAME_DURATION = 0.1
+const CARD_WIDTH = 31
+const CARD_HEIGHT = 43
+const CARD_CORNER_CUT = 2
+const HAND_SIZE = 6
+const HAND_MAX_GAP = 2
+const HAND_MAX_SPACING = CARD_WIDTH + HAND_MAX_GAP
+const HAND_EDGE_MARGIN = 3
+const HAND_MAX_SPREAD = SCREEN_WIDTH - CARD_WIDTH - HAND_EDGE_MARGIN * 2
+const PLAYER_HAND_Y = 151
+const OPPONENT_HAND_Y = 6
+const HOVER_LIFT = 8
+
+const TABLE_AREA_X = 42
+const TABLE_AREA_Y = 66
+
+const TABLE_AREA_WIDTH = 118
+const TABLE_AREA_HEIGHT = 69
+
+const TABLE_PATTERN_WIDTH = 23
+const TABLE_PATTERN_HEIGHT = 20
+const TABLE_BORDER_TOP_PATTERN_ROW = 1
+const TABLE_BORDER_BOTTOM_PATTERN_ROW = 19
+const TABLE_BORDER_LEFT_PATTERN_COLUMN = 2
+const TABLE_BORDER_RIGHT_PATTERN_COLUMN = 20
+const MESSAGE_CENTER_X = TABLE_AREA_X + TABLE_AREA_WIDTH / 2
+const MESSAGE_TOP_Y = 141
+
+const CURSOR_SHADOW_ALPHA = 80
+const TRUMP_OUTLINE_RED = 255
+const TRUMP_OUTLINE_GREEN = 163
+const TRUMP_OUTLINE_BLUE = 0
+const TRUMP_OUTLINE_ALPHA = 180
+const OVERLAP_OUTLINE_WIDTH = 1
+const OVERLAP_OUTLINE_ALPHA = 180
+const DECK_DEPTH_LINE_COUNT = 4
+const DECK_LAYER_OFFSET = 1
+const DECK_CARDS_PER_LAYER = 6
+const DECK_RIGHT_MARGIN = 2
+const DECK_X = SCREEN_WIDTH - CARD_WIDTH - DECK_DEPTH_LINE_COUNT * DECK_LAYER_OFFSET - DECK_RIGHT_MARGIN
+const DECK_Y = (SCREEN_HEIGHT - CARD_HEIGHT - 1) / 2
+const TRUMP_OFFSET_X = 12
+const TRUMP_OFFSET_Y = 8
+
+const TURN_LABEL_X = 14
+const TURN_LABEL_Y = (SCREEN_HEIGHT - 8) / 2
+const OPPONENT_PLAY_ANIMATION_DURATION = 0.32
+const DISCARD_ANIMATION_DURATION = 0.55
+const ANIMATION_FULL_WIDTH_THRESHOLD = 0.9
+const DISCARD_STACK_SPACING = 2
+const DISCARD_X = 4
+const DISCARD_Y = DECK_Y
+
+var playerHand = []
+var opponentHand = []
+var drawPile = []
+var discardingCards = []
+var trumpCard = nil
+var trumpSuit = ''
+var tableCards = []
+var currentPlayer = 'player'
+var roundAttacker = 'player'
+var draggedCard = nil
+var hoveredCard = nil
+var hoveringOpponentCard = false
+var cursorImage = nil
+var cursorMasks = []
+var hourglassFrame = 0
+var hourglassFrameTimer = 0
+var dragOffsetX = 0
+var dragOffsetY = 0
+var aiDelay = 0
+var gameOver = false
+var status = ''
+var messageFont = nil
+var renderedStatus = nil
+var statusBuffer = nil
+var statusPixelBounds = nil
+var tablePatternImage = nil
+var mirroredTablePatternImage = nil
+
+/*
+ooxoo
+oxxxo
+ooxoo
+
+oxoxo
+ooxoo
+oxoxo
+
+oxoxo
+ooooo
+oxoxo
+
+ooxoo
+xoxox
+ooxoo
+*/
+var tablePatterns = []
+
+var table
+
+function otherPlayer(player)
+{
+    if player == 'player'
+    {
+        return 'opponent'
+    }
+    return 'player'
+}
+
+function arrangeHand(hand, y, snap)
+{
+    var spacing = HAND_MAX_SPACING
+    if hand.len > 1
+    {
+        while spacing * (hand.len - 1) > HAND_MAX_SPREAD
+        {
+            spacing -= 1
+        }
+    }
+
+    var handWidth = CARD_WIDTH
+    if hand.len > 1
+    {
+        handWidth += spacing * (hand.len - 1)
+    }
+    var startX = (SCREEN_WIDTH - handWidth) / 2
+
+    for var i = 0; i < hand.len; i += 1
+    {
+        hand[i].homeX = startX + i * spacing
+        hand[i].homeY = y
+        if snap
+        {
+            hand[i].x = hand[i].homeX
+            hand[i].y = hand[i].homeY
+        }
+    }
+}
+
+function arrangeHands(snap)
+{
+    arrangeHand(playerHand, PLAYER_HAND_Y, snap)
+    arrangeHand(opponentHand, OPPONENT_HAND_Y, snap)
+}
+
+function canBeat(card, target)
+{
+    if card.suit == target.suit and card.rank > target.rank
+    {
+        return true
+    }
+
+    if target.suit != trumpSuit and card.suit == trumpSuit
+    {
+        return true
+    }
+
+    return false
+}
+
+function drawTablePatternBorder()
+{
+    micro.gfx.setColor(255, 255, 255, 255)
+    micro.gfx.setAlpha(255)
+
+    var offsetX = 0
+    while offsetX < TABLE_AREA_WIDTH
+    {
+        var segmentWidth = TABLE_PATTERN_WIDTH
+        if offsetX + segmentWidth > TABLE_AREA_WIDTH
+        {
+            segmentWidth = TABLE_AREA_WIDTH - offsetX
+        }
+
+        micro.gfx.draw(tablePatternImage, TABLE_AREA_X + offsetX, TABLE_AREA_Y, {
+            x = 0,
+            y = TABLE_BORDER_TOP_PATTERN_ROW,
+            w = segmentWidth,
+            h = 1
+        })
+        micro.gfx.draw(tablePatternImage, TABLE_AREA_X + offsetX, TABLE_AREA_Y + TABLE_AREA_HEIGHT - 1, {
+            x = 0,
+            y = TABLE_BORDER_BOTTOM_PATTERN_ROW,
+            w = segmentWidth,
+            h = 1
+        })
+        offsetX += segmentWidth
+    }
+
+    var offsetY = 0
+    while offsetY < TABLE_AREA_HEIGHT
+    {
+        var segmentHeight = TABLE_PATTERN_HEIGHT
+        if offsetY + segmentHeight > TABLE_AREA_HEIGHT
+        {
+            segmentHeight = TABLE_AREA_HEIGHT - offsetY
+        }
+
+        micro.gfx.draw(tablePatternImage, TABLE_AREA_X, TABLE_AREA_Y + offsetY, {
+            x = TABLE_BORDER_LEFT_PATTERN_COLUMN,
+            y = 0,
+            w = 1,
+            h = segmentHeight
+        })
+        micro.gfx.draw(tablePatternImage, TABLE_AREA_X + TABLE_AREA_WIDTH - 1, TABLE_AREA_Y + offsetY, {
+            x = TABLE_BORDER_RIGHT_PATTERN_COLUMN,
+            y = 0,
+            w = 1,
+            h = segmentHeight
+        })
+        offsetY += segmentHeight
+    }
+}
+
+function updateStatusBuffer()
+{
+    renderedStatus = status
+    statusBuffer = nil
+    statusPixelBounds = nil
+    if status == ''
+    {
+        return
+    }
+
+    var image = messageFont.render(status)
+    var imageWidth = image.getWidth()
+    var imageHeight = image.getHeight()
+    var minX = imageWidth
+    var minY = imageHeight
+    var maxX = -1
+    var maxY = -1
+
+    for var y = 0; y < imageHeight; y += 1
+    {
+        for var x = 0; x < imageWidth; x += 1
+        {
+            var pixel = image.getPixel(x, y)
+            if pixel[3] > 0
+            {
+                if x < minX
+                {
+                    minX = x
+                }
+                if x > maxX
+                {
+                    maxX = x
+                }
+                if y < minY
+                {
+                    minY = y
+                }
+                if y > maxY
+                {
+                    maxY = y
+                }
+            }
+        }
+    }
+
+    if maxX >= minX and maxY >= minY
+    {
+        statusBuffer = image
+        statusPixelBounds = {
+            x = minX,
+            y = minY,
+            w = maxX - minX + 1,
+            h = maxY - minY + 1
+        }
+    }
+}
+
+function drawCenteredStatus()
+{
+    if renderedStatus != status
+    {
+        updateStatusBuffer()
+    }
+    if statusBuffer == nil
+    {
+        return
+    }
+
+    var x = MESSAGE_CENTER_X - statusPixelBounds['w'] / 2
+    var y = MESSAGE_TOP_Y
+    micro.gfx.setColor(255, 255, 255, 255)
+    micro.gfx.setAlpha(255)
+    micro.gfx.draw(statusBuffer, x, y, statusPixelBounds)
+}
+
+function drawDeckDepthLayer(card, offset, r, g, b)
+{
+    var left = card.x + offset
+    var top = card.y + offset
+    var right = left + CARD_WIDTH - 1
+    var bottom = top + CARD_HEIGHT - 1
+
+    micro.gfx.line(right, top + CARD_CORNER_CUT, right, bottom - CARD_CORNER_CUT, r, g, b, 255)
+    micro.gfx.line(left + CARD_CORNER_CUT, bottom, right - CARD_CORNER_CUT, bottom, r, g, b, 255)
+
+    micro.gfx.pixel(right - 1, top + 1, r, g, b, 255)
+    micro.gfx.pixel(right - 1, bottom - 1, r, g, b, 255)
+    micro.gfx.pixel(right, bottom - 1, r, g, b, 255)
+    micro.gfx.pixel(right - 1, bottom, r, g, b, 255)
+    micro.gfx.pixel(right, bottom, r, g, b, 255)
+}
+
+function drawDeckDepth(card, layerCount)
+{
+    for var i = 0; i < layerCount; i += 1
+    {
+        var offset = (i + 1) * DECK_LAYER_OFFSET
+        if i % 2 == 0
+        {
+            drawDeckDepthLayer(card, offset, 210, 217, 224)
+        }
+        else
+        {
+            drawDeckDepthLayer(card, offset, 255, 255, 255)
+        }
+    }
+}
+
+function canPlayCard(card, player)
+{
+    if tableCards.len == 0
+    {
+        return true
+    }
+
+    if player == roundAttacker
+    {
+        for var i = 0; i < tableCards.len; i += 1
+        {
+            if card.rank == tableCards[i].rank
+            {
+                return true
+            }
+        }
+        return false
+    }
+
+    return canBeat(card, tableCards[tableCards.len - 1])
+}
+
+function handHasPlayableCard(hand, player)
+{
+    for var i = 0; i < hand.len; i += 1
+    {
+        if canPlayCard(hand[i], player)
+        {
+            return true
+        }
+    }
+
+    return false
+}
+
+function removeCardFromHand(hand, removedCard)
+{
+    var remaining = []
+    for var i = 0; i < hand.len; i += 1
+    {
+        if hand[i] != removedCard
+        {
+            remaining.add(hand[i])
+        }
+    }
+    return remaining
+}
+
+function setTurnStatus()
+{
+    if currentPlayer == 'player'
+    {
+        if tableCards.len == 0
+        {
+            status = ''
+        }
+        else
+        {
+            if currentPlayer == roundAttacker
+            {
+                status = 'Throw matching rank or press Space'
+            }
+            else
+            {
+                status = 'Beat attack or Space to take'
+            }
+        }
+    }
+    else
+    {
+        status = 'Opponent thinking...'
+        aiDelay = 0.6
+    }
+}
+
+function startCardAnimation(card, targetX, targetY, duration, fromFaceUp, toFaceUp)
+{
+    card.animationActive = true
+    card.animationProgress = 0
+    card.animationDuration = duration
+    card.animationStartX = card.x
+    card.animationStartY = card.y
+    card.animationTargetX = targetX
+    card.animationTargetY = targetY
+    card.animationFromFaceUp = fromFaceUp
+    card.animationToFaceUp = toFaceUp
+    card.drawScaleX = 1
+}
+
+function updateCardAnimation(card, dt)
+{
+    if card.animationActive == false
+    {
+        return false
+    }
+
+    card.animationProgress += dt / card.animationDuration
+    if card.animationProgress > 1
+    {
+        card.animationProgress = 1
+    }
+
+    var progress = card.animationProgress
+    var easedProgress = progress * progress * (3 - 2 * progress)
+    card.x = card.animationStartX + (card.animationTargetX - card.animationStartX) * easedProgress
+    card.y = card.animationStartY + (card.animationTargetY - card.animationStartY) * easedProgress
+
+    if card.animationFromFaceUp != card.animationToFaceUp
+    {
+        if progress < 0.5
+        {
+            card.drawScaleX = 1 - progress * 2
+        }
+        else
+        {
+            card.drawScaleX = (progress - 0.5) * 2
+        }
+    }
+
+    if progress >= 1
+    {
+        card.animationActive = false
+        card.drawScaleX = 1
+        return true
+    }
+
+    return false
+}
+
+function cardAnimationFaceUp(card, defaultFaceUp)
+{
+    if card.animationActive and card.animationFromFaceUp != card.animationToFaceUp
+    {
+        if card.animationProgress < 0.5
+        {
+            return card.animationFromFaceUp
+        }
+        return card.animationToFaceUp
+    }
+    return defaultFaceUp
+}
+
+function playCard(card, player, x, y)
+{
+    if hoveredCard == card
+    {
+        hoveredCard = nil
+    }
+
+    if player == 'player'
+    {
+        playerHand = removeCardFromHand(playerHand, card)
+    }
+    else
+    {
+        opponentHand = removeCardFromHand(opponentHand, card)
+    }
+
+    if player == 'opponent'
+    {
+        startCardAnimation(card, x, y, OPPONENT_PLAY_ANIMATION_DURATION, false, true)
+    }
+    else
+    {
+        card.x = x
+        card.y = y
+    }
+    tableCards.add(card)
+
+    arrangeHands(false)
+    if player == 'player' and playerHand.len == 0
+    {
+        gameOver = true
+        currentPlayer = ''
+        status = 'You win!'
+        return
+    }
+    if player == 'opponent' and opponentHand.len == 0
+    {
+        gameOver = true
+        currentPlayer = ''
+        status = 'Opponent wins'
+        return
+    }
+
+    currentPlayer = otherPlayer(player)
+    setTurnStatus()
+}
+
+function drawNextCard()
+{
+    if drawPile.len > 0
+    {
+        var card = drawPile[0]
+        card.x = DECK_X
+        card.y = DECK_Y
+        var remaining = []
+        for var i = 1; i < drawPile.len; i += 1
+        {
+            remaining.add(drawPile[i])
+        }
+        drawPile = remaining
+        return card
+    }
+
+    if trumpCard != nil
+    {
+        var card = trumpCard
+        card.x = DECK_X - TRUMP_OFFSET_X
+        card.y = DECK_Y - TRUMP_OFFSET_Y
+        trumpCard = nil
+        return card
+    }
+
+    return nil
+}
+
+function refillHand(player)
+{
+    if player == 'player'
+    {
+        while playerHand.len < HAND_SIZE
+        {
+            var card = drawNextCard()
+            if card == nil
+            {
+                return
+            }
+            playerHand.add(card)
+        }
+    }
+    else
+    {
+        while opponentHand.len < HAND_SIZE
+        {
+            var card = drawNextCard()
+            if card == nil
+            {
+                return
+            }
+            opponentHand.add(card)
+        }
+    }
+}
+
+function refillHands(firstPlayer)
+{
+    refillHand(firstPlayer)
+    refillHand(otherPlayer(firstPlayer))
+    arrangeHands(false)
+}
+
+function animateTableDiscard()
+{
+    for var i = 0; i < tableCards.len; i += 1
+    {
+        var card = tableCards[i]
+        var stackIndex = i % 6
+        var targetX = DISCARD_X + stackIndex * DISCARD_STACK_SPACING
+        var targetY = DISCARD_Y + stackIndex
+        startCardAnimation(card, targetX, targetY, DISCARD_ANIMATION_DURATION, true, false)
+        discardingCards.add(card)
+    }
+}
+
+function checkGameEnd()
+{
+    if playerHand.len == 0
+    {
+        gameOver = true
+        currentPlayer = ''
+        status = 'You win!'
+        return true
+    }
+
+    if opponentHand.len == 0
+    {
+        gameOver = true
+        currentPlayer = ''
+        status = 'Opponent wins'
+        return true
+    }
+
+    if drawPile.len > 0 or trumpCard != nil
+    {
+        return false
+    }
+
+    return false
+}
+
+function endRound(playerWhoCannotPlay)
+{
+    if tableCards.len == 0
+    {
+        checkGameEnd()
+        return
+    }
+
+    var defender = otherPlayer(roundAttacker)
+    var nextAttacker = defender
+
+    if playerWhoCannotPlay == defender
+    {
+        if defender == 'player'
+        {
+            for var i = 0; i < tableCards.len; i += 1
+            {
+                var card = tableCards[i]
+                card.animationActive = false
+                card.drawScaleX = 1
+                playerHand.add(card)
+            }
+        }
+        else
+        {
+            for var i = 0; i < tableCards.len; i += 1
+            {
+                var card = tableCards[i]
+                card.animationActive = false
+                card.drawScaleX = 1
+                opponentHand.add(card)
+            }
+        }
+        nextAttacker = roundAttacker
+    }
+    else
+    {
+        animateTableDiscard()
+    }
+
+    tableCards = []
+    refillHands(roundAttacker)
+
+    if checkGameEnd()
+    {
+        return
+    }
+
+    roundAttacker = nextAttacker
+    currentPlayer = roundAttacker
+    setTurnStatus()
+}
+
+function opponentTurn()
+{
+    var chosenCard = nil
+
+    for var i = 0; i < opponentHand.len; i += 1
+    {
+        var card = opponentHand[i]
+        if canPlayCard(card, 'opponent')
+        {
+            if chosenCard == nil
+            {
+                chosenCard = card
+            }
+            else if card.rank < chosenCard.rank
+            {
+                chosenCard = card
+            }
+            else if card.rank == chosenCard.rank and card.suit != trumpSuit and chosenCard.suit == trumpSuit
+            {
+                chosenCard = card
+            }
+        }
+    }
+
+    if chosenCard != nil
+    {
+        var x = 84
+        var y = 75
+        if tableCards.len > 0
+        {
+            var previousCard = tableCards[tableCards.len - 1]
+            x = previousCard.x + 9
+            y = previousCard.y + 7
+            if x > 129
+            {
+                x = previousCard.x - 9
+            }
+            if y > 119
+            {
+                y = previousCard.y - 7
+            }
+        }
+        playCard(chosenCard, 'opponent', x, y)
+    }
+    else if tableCards.len > 0
+    {
+        endRound('opponent')
+    }
+    else
+    {
+        checkGameEnd()
+    }
+}
+
+function cardContains(card, x, y)
+{
+    return x >= card.x and x <= card.x + CARD_WIDTH and y >= card.y and y <= card.y + CARD_HEIGHT
+}
+
+function cardContainsHome(card, x, y)
+{
+    return x >= card.homeX and x <= card.homeX + CARD_WIDTH and y >= card.homeY and y <= card.homeY + CARD_HEIGHT
+}
+
+function cardDroppedInCenter(card)
+{
+    if card.x < TABLE_AREA_X or card.y < TABLE_AREA_Y or card.x + CARD_WIDTH > TABLE_AREA_X + TABLE_AREA_WIDTH or card.y + CARD_HEIGHT > TABLE_AREA_Y + TABLE_AREA_HEIGHT
+    {
+        return false
+    }
+
+    return true
+}
+
+function pointOnCard(card, x, y)
+{
+    var rightEdge = CARD_WIDTH - 1
+    var bottomEdge = CARD_HEIGHT - 1
+    if x < card.x or x > card.x + rightEdge or y < card.y or y > card.y + bottomEdge
+    {
+        return false
+    }
+
+    var localX = x - card.x
+    var localY = y - card.y
+
+    if localX + localY < CARD_CORNER_CUT
+    {
+        return false
+    }
+    if rightEdge - localX + localY < CARD_CORNER_CUT
+    {
+        return false
+    }
+    if localX + bottomEdge - localY < CARD_CORNER_CUT
+    {
+        return false
+    }
+    if rightEdge - localX + bottomEdge - localY < CARD_CORNER_CUT
+    {
+        return false
+    }
+
+    return true
+}
+
+function drawOverlapPixel(underneathCard, x, y)
+{
+    if pointOnCard(underneathCard, x, y)
+    {
+        micro.gfx.pixel(x, y, 210, 217, 224, OVERLAP_OUTLINE_ALPHA)
+    }
+}
+
+function drawOverlapOutlineLayer(topCard, underneathCard, offset)
+{
+    for var i = CARD_CORNER_CUT; i < CARD_WIDTH - CARD_CORNER_CUT; i += 1
+    {
+        drawOverlapPixel(underneathCard, topCard.x + i, topCard.y - offset)
+        drawOverlapPixel(underneathCard, topCard.x + i, topCard.y + CARD_HEIGHT - 1 + offset)
+    }
+
+    for var i = CARD_CORNER_CUT; i < CARD_HEIGHT - CARD_CORNER_CUT; i += 1
+    {
+        drawOverlapPixel(underneathCard, topCard.x - offset, topCard.y + i)
+        drawOverlapPixel(underneathCard, topCard.x + CARD_WIDTH - 1 + offset, topCard.y + i)
+    }
+
+    for var i = 1; i <= CARD_CORNER_CUT + offset; i += 1
+    {
+        drawOverlapPixel(underneathCard, topCard.x + CARD_CORNER_CUT - i, topCard.y + i - offset)
+        drawOverlapPixel(underneathCard, topCard.x + CARD_WIDTH + i - CARD_CORNER_CUT - 1, topCard.y + i - offset)
+        drawOverlapPixel(underneathCard, topCard.x + CARD_CORNER_CUT - i, topCard.y + CARD_HEIGHT - 1 - i + offset)
+        drawOverlapPixel(underneathCard, topCard.x + CARD_WIDTH + i - CARD_CORNER_CUT - 1, topCard.y + CARD_HEIGHT - 1 - i + offset)
+    }
+}
+
+function drawOverlapOutline(topCard, underneathCard)
+{
+    var left = topCard.x
+    if underneathCard.x > left
+    {
+        left = underneathCard.x
+    }
+
+    var top = topCard.y
+    if underneathCard.y > top
+    {
+        top = underneathCard.y
+    }
+
+    var right = topCard.x + CARD_WIDTH - 1
+    if underneathCard.x + CARD_WIDTH - 1 < right
+    {
+        right = underneathCard.x + CARD_WIDTH - 1
+    }
+
+    var bottom = topCard.y + CARD_HEIGHT - 1
+    if underneathCard.y + CARD_HEIGHT - 1 < bottom
+    {
+        bottom = underneathCard.y + CARD_HEIGHT - 1
+    }
+
+    if left > right or top > bottom
+    {
+        return
+    }
+
+    for var offset = 1; offset <= OVERLAP_OUTLINE_WIDTH; offset += 1
+    {
+        drawOverlapOutlineLayer(topCard, underneathCard, offset)
+    }
+}
+
+function drawTrumpOutline(card)
+{
+    for var i = 2; i < CARD_WIDTH - 2; i += 1
+    {
+        micro.gfx.pixel(card.x + i, card.y, TRUMP_OUTLINE_RED, TRUMP_OUTLINE_GREEN, TRUMP_OUTLINE_BLUE, TRUMP_OUTLINE_ALPHA)
+        micro.gfx.pixel(card.x + i, card.y + CARD_HEIGHT - 1, TRUMP_OUTLINE_RED, TRUMP_OUTLINE_GREEN, TRUMP_OUTLINE_BLUE, TRUMP_OUTLINE_ALPHA)
+    }
+
+    for var i = 2; i < CARD_HEIGHT - 2; i += 1
+    {
+        micro.gfx.pixel(card.x, card.y + i, TRUMP_OUTLINE_RED, TRUMP_OUTLINE_GREEN, TRUMP_OUTLINE_BLUE, TRUMP_OUTLINE_ALPHA)
+        micro.gfx.pixel(card.x + CARD_WIDTH - 1, card.y + i, TRUMP_OUTLINE_RED, TRUMP_OUTLINE_GREEN, TRUMP_OUTLINE_BLUE, TRUMP_OUTLINE_ALPHA)
+    }
+
+    micro.gfx.pixel(card.x + 1, card.y + 1, TRUMP_OUTLINE_RED, TRUMP_OUTLINE_GREEN, TRUMP_OUTLINE_BLUE, TRUMP_OUTLINE_ALPHA)
+    micro.gfx.pixel(card.x + CARD_WIDTH - 2, card.y + 1, TRUMP_OUTLINE_RED, TRUMP_OUTLINE_GREEN, TRUMP_OUTLINE_BLUE, TRUMP_OUTLINE_ALPHA)
+    micro.gfx.pixel(card.x + 1, card.y + CARD_HEIGHT - 2, TRUMP_OUTLINE_RED, TRUMP_OUTLINE_GREEN, TRUMP_OUTLINE_BLUE, TRUMP_OUTLINE_ALPHA)
+    micro.gfx.pixel(card.x + CARD_WIDTH - 2, card.y + CARD_HEIGHT - 2, TRUMP_OUTLINE_RED, TRUMP_OUTLINE_GREEN, TRUMP_OUTLINE_BLUE, TRUMP_OUTLINE_ALPHA)
+}
+
+function loadCursorMasks()
+{
+    for var row = 0; row < 2; row += 1
+    {
+        var frameCount = 4
+        if row == 1
+        {
+            frameCount = HOURGLASS_FRAME_COUNT
+        }
+
+        for var frame = 0; frame < frameCount; frame += 1
+        {
+            var mask = []
+            for var y = 0; y < CURSOR_SIZE; y += 1
+            {
+                for var x = 0; x < CURSOR_SIZE; x += 1
+                {
+                    var pixel = cursorImage.getPixel(frame * CURSOR_SIZE + x, row * CURSOR_SIZE + y)
+                    mask.add(pixel[3] > 0)
+                }
+            }
+            cursorMasks.add(mask)
+        }
+    }
+}
+
+function cursorMaskHasPixel(mask, x, y)
+{
+    if x < 0 or x >= CURSOR_SIZE or y < 0 or y >= CURSOR_SIZE
+    {
+        return false
+    }
+
+    return mask[y * CURSOR_SIZE + x]
+}
+
+function cursorOverlapsCard(visibleCards, x, y)
+{
+    for var i = 0; i < visibleCards.len; i += 1
+    {
+        var card = visibleCards[i]['card']
+        if (card.animationActive == false or card.drawScaleX > ANIMATION_FULL_WIDTH_THRESHOLD) and pointOnCard(card, x, y)
+        {
+            return true
+        }
+    }
+
+    return false
+}
+
+function drawCursorOverlapOutline(cursorX, cursorY, mask, visibleCards)
+{
+    for var y = 0 - 1; y <= CURSOR_SIZE; y += 1
+    {
+        for var x = 0 - 1; x <= CURSOR_SIZE; x += 1
+        {
+            if cursorMaskHasPixel(mask, x, y) == false
+            {
+                var nearCursor = false
+                for var offsetY = -1; offsetY <= 1; offsetY += 1
+                {
+                    for var offsetX = -1; offsetX <= 1; offsetX += 1
+                    {
+                        if (offsetX != 0 or offsetY != 0) and cursorMaskHasPixel(mask, x + offsetX, y + offsetY)
+                        {
+                            nearCursor = true
+                        }
+                    }
+
+                }
+
+                if nearCursor and cursorOverlapsCard(visibleCards, cursorX + x, cursorY + y)
+                {
+                    micro.gfx.pixel(cursorX + x, cursorY + y, 210, 217, 224, OVERLAP_OUTLINE_ALPHA)
+                }
+            }
+        }
+    }
+}
+
+function drawCursorShadow(cursorX, cursorY, mask, visibleCards)
+{
+    for var y = 0; y < CURSOR_SIZE; y += 1
+    {
+        for var x = 0; x < CURSOR_SIZE; x += 1
+        {
+            if cursorMaskHasPixel(mask, x, y)
+            {
+                var shadowX = cursorX + x - 3
+                var shadowY = cursorY + y + 1
+                if cursorOverlapsCard(visibleCards, shadowX, shadowY) == false
+                {
+                    micro.gfx.pixel(shadowX, shadowY, 34, 99, 37, CURSOR_SHADOW_ALPHA)
+                }
+            }
+        }
+    }
+}
+
+from 'lib/gifcord' import GifRecorder
+
+var recorder
+
+function micro.load()
+{
+    micro.gfx.setClearColor(53, 122, 49)
+    messageFont = micro.Font.fromEmbedded(8)
+    micro.gfx.setFont(messageFont)
+    micro.mouse.setVisible(false)
+    cursorImage = micro.Image.fromFile('asset/cursor.png')
+    loadCursorMasks()
+    tablePatternImage = micro.Image.fromFile('asset/patterns.png')
+    mirroredTablePatternImage = micro.Image.fromBlank(TABLE_PATTERN_WIDTH, TABLE_PATTERN_HEIGHT)
+    for var y = 0; y < TABLE_PATTERN_HEIGHT; y += 1
+    {
+        for var x = 0; x < TABLE_PATTERN_WIDTH; x += 1
+        {
+            var pixel = tablePatternImage.getPixel(x, y)
+            mirroredTablePatternImage.setPixel(x, TABLE_PATTERN_HEIGHT - 1 - y, pixel[0], pixel[1], pixel[2], pixel[3])
+        }
+    }
+
+    var topPatternOffset = random.int(0, TABLE_PATTERN_WIDTH - 1)
+    var secondPatternOffset = (topPatternOffset + 11) % TABLE_PATTERN_WIDTH
+    for var row = 0; row < 4; row += 1
+    {
+        var rowOffset = secondPatternOffset
+        if row == 0 or row == 3
+        {
+            rowOffset = topPatternOffset
+        }
+
+        var patternY = row * TABLE_PATTERN_HEIGHT
+        if row >= 2
+        {
+            patternY = SCREEN_HEIGHT - (4 - row) * TABLE_PATTERN_HEIGHT
+        }
+
+        var patternX = 0 - rowOffset
+        while patternX < SCREEN_WIDTH
+        {
+            var patternImage = tablePatternImage
+            if row >= 2
+            {
+                patternImage = mirroredTablePatternImage
+            }
+            tablePatterns.add({
+                x = patternX,
+                y = patternY,
+                image = patternImage
+            })
+            patternX += TABLE_PATTERN_WIDTH
+        }
+    }
+
+    var deck = []
+    var suits = ['clubs', 'spades', 'diamonds', 'hearts']
+    for var suitIndex = 0; suitIndex < suits.len; suitIndex += 1
+    {
+        for var rank = 4; rank < 13; rank += 1
+        {
+            deck.add(Card.new(suits[suitIndex], rank))
+        }
+    }
+
+    random.shuffle(deck)
+
+    for var i = 0; i < HAND_SIZE; i += 1
+    {
+        playerHand.add(deck[i])
+        opponentHand.add(deck[i + 6])
+    }
+
+    for var i = 12; i < 35; i += 1
+    {
+        drawPile.add(deck[i])
+    }
+
+    trumpCard = deck[35]
+    trumpSuit = trumpCard.suit
+    arrangeHands(true)
+    currentPlayer = 'player'
+    roundAttacker = 'player'
+    setTurnStatus()
+
+    recorder = GifRecorder.new()
+
+    table = micro.Image.fromFile('asset/table.png')
+}
+
+function micro.mousedown(button)
+{
+    if button != 'left' or gameOver or currentPlayer != 'player'
+    {
+        return
+    }
+
+    var mouseX = micro.mouse.getX()
+    var mouseY = micro.mouse.getY()
+    if hoveredCard != nil and cardContains(hoveredCard, mouseX, mouseY)
+    {
+        draggedCard = hoveredCard
+        dragOffsetX = mouseX - draggedCard.x
+        dragOffsetY = mouseY - draggedCard.y
+        hoveredCard = nil
+        return
+    }
+
+    var i = playerHand.len - 1
+    while i >= 0
+    {
+        var card = playerHand[i]
+        if card != hoveredCard and cardContains(card, mouseX, mouseY)
+        {
+            draggedCard = card
+            dragOffsetX = mouseX - card.x
+            dragOffsetY = mouseY - card.y
+            hoveredCard = nil
+            return
+        }
+        i -= 1
+    }
+}
+
+function micro.mousemove(x, y)
+{
+    if draggedCard != nil
+    {
+        draggedCard.x = x - dragOffsetX
+        draggedCard.y = y - dragOffsetY
+    }
+}
+
+function micro.mouseup(button)
+{
+    if button != 'left' or draggedCard == nil
+    {
+        return
+    }
+
+    var card = draggedCard
+    draggedCard = nil
+    hoveredCard = nil
+
+    if currentPlayer == 'player' and cardDroppedInCenter(card)
+    {
+        if canPlayCard(card, 'player')
+        {
+            playCard(card, 'player', card.x, card.y)
+            return
+        }
+        status = 'That card cannot beat a table card'
+    }
+}
+
+function micro.keydown(key)
+{
+    if key == 'space' and currentPlayer == 'player' and tableCards.len > 0 and gameOver == false
+    {
+        if currentPlayer == roundAttacker
+        {
+            endRound('player')
+        }
+        else if handHasPlayableCard(playerHand, 'player')
+        {
+            status = 'You can still cover the attack'
+        }
+        else
+        {
+            endRound('player')
+        }
+    }
+    if key == 'g'
+    {
+        recorder.stop()
+    }
+    if key == 'h'
+    {
+        recorder.start('kards.gif', 120 * 1000)
+    }
+}
+
+function easeHandLayout(hand, easing, allowHoverLift)
+{
+    for var i = 0; i < hand.len; i += 1
+    {
+        var card = hand[i]
+        if card != draggedCard
+        {
+            var targetY = card.homeY
+            if allowHoverLift and card == hoveredCard
+            {
+                targetY = card.homeY - HOVER_LIFT
+            }
+            card.x = card.x + (card.homeX - card.x) * easing
+            card.y = card.y + (targetY - card.y) * easing
+        }
+    }
+}
+
+function updateCardAnimations(dt)
+{
+    for var i = 0; i < tableCards.len; i += 1
+    {
+        updateCardAnimation(tableCards[i], dt)
+    }
+
+    var remainingDiscards = []
+    for var i = 0; i < discardingCards.len; i += 1
+    {
+        var card = discardingCards[i]
+        if updateCardAnimation(card, dt) == false
+        {
+            remainingDiscards.add(card)
+        }
+    }
+    discardingCards = remainingDiscards
+}
+
+function micro.update(dt)
+{
+    hoveredCard = nil
+    hoveringOpponentCard = false
+    if currentPlayer == 'opponent' and gameOver == false
+    {
+        hourglassFrameTimer += dt
+        while hourglassFrameTimer >= HOURGLASS_FRAME_DURATION
+        {
+            hourglassFrameTimer -= HOURGLASS_FRAME_DURATION
+            hourglassFrame = (hourglassFrame + 1) % HOURGLASS_FRAME_COUNT
+        }
+    }
+    else
+    {
+        hourglassFrame = 0
+        hourglassFrameTimer = 0
+    }
+
+    var mouseX = micro.mouse.getX()
+    var mouseY = micro.mouse.getY()
+    if currentPlayer == 'player' and gameOver == false and draggedCard == nil
+    {
+        var i = playerHand.len - 1
+        while i >= 0
+        {
+            var card = playerHand[i]
+            if cardContainsHome(card, mouseX, mouseY)
+            {
+                hoveredCard = card
+                break
+            }
+            i -= 1
+        }
+    }
+
+    var opponentCardIndex = opponentHand.len - 1
+    while opponentCardIndex >= 0
+    {
+        if cardContains(opponentHand[opponentCardIndex], mouseX, mouseY)
+        {
+            hoveringOpponentCard = true
+            break
+        }
+        opponentCardIndex -= 1
+    }
+
+    var easing = dt * 14
+    if easing > 1
+    {
+        easing = 1
+    }
+    easeHandLayout(playerHand, easing, true)
+    easeHandLayout(opponentHand, easing, false)
+    updateCardAnimations(dt)
+
+    if currentPlayer == 'opponent' and gameOver == false
+    {
+        aiDelay -= dt
+        if aiDelay <= 0
+        {
+            opponentTurn()
+        }
+    }
+
+    recorder.update(dt)
+}
+
+function micro.draw()
+{
+    //micro.gfx.setColor(255, 255, 255, 255)
+    /*micro.gfx.setAlpha(72)
+    for var i = 0; i < tablePatterns.len; i += 1
+    {
+        var pattern = tablePatterns[i]
+        micro.gfx.draw(pattern['image'], pattern['x'], pattern['y'])
+    }
+    micro.gfx.setAlpha(255)*/
+
+    //drawTablePatternBorder()
+
+    micro.gfx.draw(table, 0, 0)
+
+    var visibleCards = []
+    for var i = 0; i < opponentHand.len; i += 1
+    {
+        visibleCards.add({
+            card = opponentHand[i],
+            faceUp = false
+        })
+    }
+
+    if trumpCard != nil
+    {
+        trumpCard.x = DECK_X - TRUMP_OFFSET_X
+        trumpCard.y = DECK_Y - TRUMP_OFFSET_Y
+        visibleCards.add({
+            card = trumpCard,
+            faceUp = true
+        })
+    }
+
+    if drawPile.len > 0
+    {
+        drawPile[0].x = DECK_X
+        drawPile[0].y = DECK_Y
+        visibleCards.add({
+            card = drawPile[0],
+            faceUp = false
+        })
+    }
+
+    for var i = 0; i < tableCards.len; i += 1
+    {
+        visibleCards.add({
+            card = tableCards[i],
+            faceUp = cardAnimationFaceUp(tableCards[i], true)
+        })
+    }
+
+    for var i = 0; i < discardingCards.len; i += 1
+    {
+        visibleCards.add({
+            card = discardingCards[i],
+            faceUp = cardAnimationFaceUp(discardingCards[i], true)
+        })
+    }
+
+    for var i = 0; i < playerHand.len; i += 1
+    {
+        if playerHand[i] != draggedCard and playerHand[i] != hoveredCard
+        {
+            visibleCards.add({
+                card = playerHand[i],
+                faceUp = true
+            })
+        }
+    }
+
+    if hoveredCard != nil and hoveredCard != draggedCard
+    {
+        visibleCards.add({
+            card = hoveredCard,
+            faceUp = true
+        })
+    }
+
+    if draggedCard != nil
+    {
+        visibleCards.add({
+            card = draggedCard,
+            faceUp = true
+        })
+    }
+
+    for var i = 0; i < visibleCards.len; i += 1
+    {
+        var card = visibleCards[i]['card']
+        if (card.animationActive == false or card.drawScaleX > ANIMATION_FULL_WIDTH_THRESHOLD) and (drawPile.len == 0 or card != drawPile[0])
+        {
+            card.drawShadow(card.x, card.y)
+        }
+    }
+
+    if drawPile.len > 0
+    {
+        var depthLayers = 0
+        var remainingCards = drawPile.len
+        while remainingCards > 0 and depthLayers < DECK_DEPTH_LINE_COUNT
+        {
+            depthLayers += 1
+            remainingCards -= DECK_CARDS_PER_LAYER
+        }
+        drawDeckDepth(drawPile[0], depthLayers)
+    }
+
+    for var i = 0; i < visibleCards.len; i += 1
+    {
+        var entry = visibleCards[i]
+        var card = entry['card']
+        card.draw(card.x, card.y, entry['faceUp'])
+
+        if card.animationActive == false or card.drawScaleX > ANIMATION_FULL_WIDTH_THRESHOLD
+        {
+            for var j = 0; j < i; j += 1
+            {
+                var underneathCard = visibleCards[j]['card']
+                if underneathCard.animationActive == false or underneathCard.drawScaleX > ANIMATION_FULL_WIDTH_THRESHOLD
+                {
+                    drawOverlapOutline(card, underneathCard)
+                }
+            }
+        }
+
+        if entry['faceUp'] and card.suit == trumpSuit and (card.animationActive == false or card.drawScaleX > ANIMATION_FULL_WIDTH_THRESHOLD)
+        {
+            drawTrumpOutline(card)
+        }
+    }
+
+    if gameOver == false
+    {
+        var turnLabel = 'ATK'
+        if roundAttacker != 'player'
+        {
+            turnLabel = 'DEF'
+        }
+
+        micro.gfx.setColor(255, 255, 255, 255)
+        micro.gfx.print(turnLabel, TURN_LABEL_X, TURN_LABEL_Y)
+    }
+
+    drawCenteredStatus()
+
+    var cursorFrame = 0
+    var cursorRow = 0
+    if currentPlayer == 'opponent' and gameOver == false
+    {
+        cursorFrame = hourglassFrame
+        cursorRow = CURSOR_SIZE
+    }
+    else
+    {
+        if draggedCard != nil
+        {
+            cursorFrame = 1
+        }
+        else if hoveredCard != nil
+        {
+            cursorFrame = 2
+        }
+        else if hoveringOpponentCard
+        {
+            cursorFrame = 3
+        }
+    }
+
+    var cursorX = micro.mouse.getX()
+    var cursorY = micro.mouse.getY()
+    var cursorMaskIndex = cursorFrame
+    if cursorRow == CURSOR_SIZE
+    {
+        cursorMaskIndex += 4
+    }
+    var cursorMask = cursorMasks[cursorMaskIndex]
+    drawCursorShadow(cursorX, cursorY, cursorMask, visibleCards)
+
+    micro.gfx.setColor(255, 255, 255, 255)
+    micro.gfx.setAlpha(255)
+    micro.gfx.draw(cursorImage, cursorX, cursorY, {
+        x = cursorFrame * CURSOR_SIZE,
+        y = cursorRow,
+        w = CURSOR_SIZE,
+        h = CURSOR_SIZE
+    })
+
+    drawCursorOverlapOutline(cursorX, cursorY, cursorMask, visibleCards)
+}

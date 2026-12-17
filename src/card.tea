@@ -1,0 +1,98 @@
+const CARD_WIDTH = 31
+
+var frontImages = {}
+var backImages = {}
+var shadowImage = nil
+
+export class Card
+{
+    new(suit, rank)
+    {
+        self.suit = suit
+        self.rank = rank
+        self.x = 0
+        self.y = 0
+        self.homeX = 0
+        self.homeY = 0
+        self.animationActive = false
+        self.animationProgress = 0
+        self.animationDuration = 0
+        self.animationStartX = 0
+        self.animationStartY = 0
+        self.animationTargetX = 0
+        self.animationTargetY = 0
+        self.animationFromFaceUp = true
+        self.animationToFaceUp = true
+        self.drawScaleX = 1
+
+        shadowImage = micro.Image.fromFile('asset/shadow.png')
+
+        if suit not in frontImages
+        {
+            frontImages[suit] = micro.Image.fromFile('asset/' + suit + '.png')
+        }
+        self.frontImage = frontImages[suit]
+
+        var backColor = 'black'
+        if suit == 'hearts' or suit == 'diamonds'
+        {
+            backColor = 'red'
+        }
+
+        if backColor not in backImages
+        {
+            backImages[backColor] = micro.Image.fromFile('asset/back-' + backColor + '.png')
+        }
+        self.backImage = backImages[backColor]
+    }
+
+    function drawShadow(x, y)
+    {
+        micro.gfx.setColor(34, 99, 37, 255)
+        micro.gfx.draw(shadowImage, x - 3, y + 1)
+        micro.gfx.setColor(255, 255, 255, 255)
+    }
+
+    function draw(x, y, faceUp)
+    {
+        micro.gfx.setColor(255, 255, 255, 255)
+        micro.gfx.setAlpha(255)
+
+        var image = self.backImage
+        var rect = {
+            x = 1,
+            y = 1,
+            w = CARD_WIDTH,
+            h = 43
+        }
+
+        if faceUp
+        {
+            image = self.frontImage
+            rect = {
+                x = self.rank * 32 + 1,
+                y = 1,
+                w = CARD_WIDTH,
+                h = 43
+            }
+        }
+
+        var scaleX = self.drawScaleX
+        var drawWidth = 1
+        var scaledWidth = CARD_WIDTH * scaleX
+        while drawWidth < CARD_WIDTH and drawWidth < scaledWidth
+        {
+            drawWidth += 1
+        }
+
+        var sourceOffset = 0
+        while sourceOffset * 2 + drawWidth + 2 <= CARD_WIDTH
+        {
+            sourceOffset += 1
+        }
+
+        rect['x'] += sourceOffset
+        rect['w'] = drawWidth
+        micro.gfx.draw(image, x + sourceOffset, y, rect)
+    }
+}
