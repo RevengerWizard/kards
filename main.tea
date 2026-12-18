@@ -85,6 +85,9 @@ var statusBuffer = nil
 var statusPixelBounds = nil
 var tablePatternImage = nil
 var mirroredTablePatternImage = nil
+var placingCardSound = nil
+var takingCardSounds = []
+var paperFlipSound = nil
 
 /*
 ooxoo
@@ -471,8 +474,16 @@ function cardAnimationFaceUp(card, defaultFaceUp)
     return defaultFaceUp
 }
 
+function playTakingCardSound()
+{
+    var soundIndex = random.int(0, takingCardSounds.len - 1)
+    takingCardSounds[soundIndex].play(true)
+}
+
 function playCard(card, player, x, y)
 {
+    placingCardSound.play(true)
+
     if hoveredCard == card
     {
         hoveredCard = nil
@@ -531,6 +542,7 @@ function drawNextCard()
             remaining.add(drawPile[i])
         }
         drawPile = remaining
+        playTakingCardSound()
         return card
     }
 
@@ -540,6 +552,7 @@ function drawNextCard()
         card.x = DECK_X - TRUMP_OFFSET_X
         card.y = DECK_Y - TRUMP_OFFSET_Y
         trumpCard = nil
+        playTakingCardSound()
         return card
     }
 
@@ -583,6 +596,7 @@ function refillHands(firstPlayer)
 
 function animateTableDiscard()
 {
+    paperFlipSound.play(true)
     for var i = 0; i < tableCards.len; i += 1
     {
         var card = tableCards[i]
@@ -641,6 +655,7 @@ function endRound(playerWhoCannotPlay)
                 card.animationActive = false
                 card.drawScaleX = 1
                 playerHand.add(card)
+                playTakingCardSound()
             }
         }
         else
@@ -651,6 +666,7 @@ function endRound(playerWhoCannotPlay)
                 card.animationActive = false
                 card.drawScaleX = 1
                 opponentHand.add(card)
+                playTakingCardSound()
             }
         }
         nextAttacker = roundAttacker
@@ -979,6 +995,11 @@ function micro.load()
     cursorImage = micro.Image.fromFile('asset/cursor.png')
     loadCursorMasks()
     tablePatternImage = micro.Image.fromFile('asset/patterns.png')
+    placingCardSound = micro.Source.fromData(micro.Data.fromFile('sound/placing-playing-card.ogg'))
+    takingCardSounds.add(micro.Source.fromData(micro.Data.fromFile('sound/taking-playing-card.ogg')))
+    takingCardSounds.add(micro.Source.fromData(micro.Data.fromFile('sound/taking-playing-card-2.ogg')))
+    takingCardSounds.add(micro.Source.fromData(micro.Data.fromFile('sound/taking-playing-card-3.ogg')))
+    paperFlipSound = micro.Source.fromData(micro.Data.fromFile('sound/card-flip.ogg'))
     mirroredTablePatternImage = micro.Image.fromBlank(TABLE_PATTERN_WIDTH, TABLE_PATTERN_HEIGHT)
     for var y = 0; y < TABLE_PATTERN_HEIGHT; y += 1
     {
